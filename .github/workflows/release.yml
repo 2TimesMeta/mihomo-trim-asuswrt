@@ -1,0 +1,343 @@
+name: Release trim binaries
+
+# 跟随 MetaCubeX/mihomo 上游 release，自动构建并发布精简版二进制。
+# 每次发布 4 个 tar.gz：armv7/arm64 × 默认/低内存（with_low_memory）。
+
+on:
+  schedule:
+    # 每 6 小时检查一次上游最新稳定版（GitHub 定时任务可能有延迟）
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: "上游 mihomo tag；留空自动取最新稳定版"
+        required: false
+        type: string
+  push:
+    branches:
+      - main
+    paths:
+      - "build.sh"
+      - "patches/**"
+      - ".github/workflows/release.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-trim-binaries
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: MetaCubeX/mihomo
+  # mihomo 上游 CI 用 Go 1.26+；本地已用 1.27 验证。跟随 1.27.x 的补丁版本。
+  GO_VERSION: "1.27.x"
+  GOPROXY_V: "https://proxy.golang.org,direct"
+
+jobs:
+  resolve:
+    name: 解析上游版本
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      upstream_tag: ${{ steps.pick.outputs.tag }}
+      upstream_sha: ${{ steps.pick.outputs.sha }}
+      should_build: ${{ steps.pick.outputs.should_build }}
+    steps:
+      - name: 选择上游 release
+        id: pick
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REQUESTED_TAG: ${{ github.event.inputs.upstream_tag }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+
+          tag="${REQUESTED_TAG:-}"
+          if [ -z "$tag" ]; then
+            tag="$(gh api "repos/${UPSTREAM_REPO}/releases/latest" --jq '.tag_name')"
+          fi
+          [ -n "$tag" ] || { echo "::error::无法解析上游最新版本"; exit 1; }
+
+          # 保险：只接受形如 v1.19.34 / v1.19.34-alpha.1 的 tag，避免把通配符传给 ls-remote
+          case "$tag" in
+            v[0-9]*) ;;
+            *) echo "::error::上游 tag 不合法：$tag"; exit 1 ;;
+          esac
+          case "$tag" in
+            *[!0-9A-Za-z._-]*) echo "::error::上游 tag 含非法字符：$tag"; exit 1 ;;
+          esac
+
+          refs="$(git ls-remote --tags "https://github.com/${UPSTREAM_REPO}.git" "refs/tags/${tag}")"
+          [ -n "$refs" ] || { echo "::error::上游仓库不存在 tag：$tag"; exit 1; }
+
+          # annotated tag 取 ^{} 指向的提交，轻量 tag 直接用自身
+          sha="$(printf '%s\n' "$refs" | awk '$2 ~ /\^\{\}$/ {print $1}' | head -n1)"
+          if [ -z "$sha" ]; then
+            sha="$(printf '%s\n' "$refs" | awk '$2 !~ /\^\{\}$/ {print $1}' | head -n1)"
+          fi
+          [ -n "$sha" ] || { echo "::error::无法解析 $tag 的提交"; exit 1; }
+
+          should_build=true
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            tarballs="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" \
+              --json assets | jq '[.assets[].name | select(endswith(".tar.gz"))] | length')"
+            # 定时任务只在“已发布且四个包都在”时跳过；手动触发和代码变更总是重建
+            if [ "$EVENT_NAME" = "schedule" ] && [ "$tarballs" -ge 4 ]; then
+              should_build=false
+            fi
+          fi
+
+          {
+            echo "tag=$tag"
+            echo "sha=$sha"
+            echo "should_build=$should_build"
+          } >> "$GITHUB_OUTPUT"
+
+          if [ "$should_build" = "false" ]; then
+            echo "上游 \`$tag\` 已发布且资产齐全，本次跳过构建。" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "将构建上游 \`$tag\` (\`$sha\`)。" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  build:
+    name: 构建 ${{ matrix.arch }}
+    needs: resolve
+    if: needs.resolve.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+          - arm64
+          - armv7
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 安装 Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+
+      - name: 缓存 Go 构建缓存与模块
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ env.GO_VERSION }}-${{ matrix.arch }}-${{ needs.resolve.outputs.upstream_tag }}-${{ hashFiles('build.sh', 'patches/**') }}
+          restore-keys: |
+            ${{ runner.os }}-go-${{ env.GO_VERSION }}-${{ matrix.arch }}-${{ needs.resolve.outputs.upstream_tag }}-
+            ${{ runner.os }}-go-${{ env.GO_VERSION }}-${{ matrix.arch }}-
+
+      - name: 构建标准版
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+          UPSTREAM_REF: ${{ needs.resolve.outputs.upstream_tag }}
+          UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+          REPO: https://github.com/${{ env.UPSTREAM_REPO }}.git
+          OUT_DIR: ${{ github.workspace }}/out/standard
+        run: ./build.sh
+
+      - name: 构建低内存版
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+          UPSTREAM_REF: ${{ needs.resolve.outputs.upstream_tag }}
+          UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+          REPO: https://github.com/${{ env.UPSTREAM_REPO }}.git
+          OUT_DIR: ${{ github.workspace }}/out/lowmem
+          LOW_MEMORY: "1"
+          # 源码第一次构建时已经裁剪、打过补丁，第二次直接复用
+          SKIP_PATCH: "1"
+        run: ./build.sh
+
+      - name: 校验产物
+        run: |
+          set -euo pipefail
+          case "${{ matrix.arch }}" in
+            armv7) want_arch=arm ;;
+            *)     want_arch=arm64 ;;
+          esac
+          for variant in standard lowmem; do
+            bin="out/${variant}/mihomo-trim-asuswrt-${{ matrix.arch }}"
+            test -f "$bin"
+            echo "== $bin"
+            file "$bin"
+            meta="$(go version -m "$bin")"
+            printf '%s\n' "$meta" | grep -q "GOARCH=${want_arch}$"
+            if [ "$want_arch" = "arm" ]; then
+              printf '%s\n' "$meta" | grep -q 'GOARM=7'
+            fi
+            if [ "$variant" = "lowmem" ]; then
+              printf '%s\n' "$meta" | grep -q -- 'with_low_memory'
+            elif printf '%s\n' "$meta" | grep -q -- 'with_low_memory'; then
+              echo "::error::$bin 不应包含 with_low_memory"
+              exit 1
+            fi
+            ls -l "$bin"
+          done
+
+      - name: 打包
+        env:
+          TAG: ${{ needs.resolve.outputs.upstream_tag }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          root="$PWD"
+          rm -rf pkg release
+          mkdir -p pkg release
+
+          for variant in standard lowmem; do
+            suffix=""
+            if [ "$variant" = "lowmem" ]; then
+              suffix="-lowmem"
+            fi
+            name="mihomo-trim-asuswrt-${TAG}-linux-${ARCH}${suffix}"
+            mkdir -p "pkg/${name}"
+            cp "out/${variant}/mihomo-trim-asuswrt-${ARCH}" "pkg/${name}/mihomo"
+            cp README.md "pkg/${name}/README.md"
+            tar -C "$root/pkg" --owner=0 --group=0 --numeric-owner \
+              -czf "$root/release/${name}.tar.gz" "$name"
+            echo "已打包：${name}.tar.gz"
+          done
+          ls -lh release
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: trim-${{ matrix.arch }}
+          path: release/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: 发布 Release
+    needs:
+      - resolve
+      - build
+    if: needs.resolve.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: 收集构建产物
+        uses: actions/download-artifact@v4
+        with:
+          pattern: trim-*
+          path: dist
+          merge-multiple: true
+
+      - name: 生成校验和与发布说明
+        env:
+          TAG: ${{ needs.resolve.outputs.upstream_tag }}
+          SHA: ${{ needs.resolve.outputs.upstream_sha }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          tarballs=(dist/*.tar.gz)
+          if [ "${#tarballs[@]}" -ne 4 ]; then
+            echo "::error::应有 4 个 tar.gz，实际 ${#tarballs[@]} 个"
+            ls -l dist
+            exit 1
+          fi
+          ( cd dist && sha256sum -- *.tar.gz > SHA256SUMS.txt )
+
+          notes="$GITHUB_WORKSPACE/release-notes.md"
+          upstream_url="https://github.com/${UPSTREAM_REPO}"
+          {
+            printf '# mihomo-trim-asuswrt %s\n\n' "$TAG"
+            printf '跟随上游 [mihomo %s](%s/releases/tag/%s)（提交 `%s`）自动构建。\n\n' \
+              "$TAG" "$upstream_url" "$TAG" "$SHA"
+            printf '> 非官方构建：由 mihomo-trim-asuswrt 项目裁剪，不是 MetaCubeX 官方发布。\n\n'
+            printf '只保留客户端出站协议，无 TUN（`sing-tun` / `gvisor` / `mipstack` 不参与链接），`GOGC=20` 已烘焙。\n\n'
+            printf '## 下载\n\n'
+            printf '| 包 | 架构 | 内存模式 | 大小 |\n'
+            printf '| --- | --- | --- | ---: |\n'
+          } > "$notes"
+
+          for f in "${tarballs[@]}"; do
+            base="$(basename "$f")"
+            size="$(du -h "$f" | cut -f1)"
+            case "$base" in
+              *-linux-armv7*) arch="armv7 / arm32" ;;
+              *-linux-arm64*) arch="aarch64 / arm64" ;;
+              *)              arch="未知" ;;
+            esac
+            case "$base" in
+              *-lowmem*) mode="低内存（with_low_memory）" ;;
+              *)         mode="默认" ;;
+            esac
+            printf '| `%s` | %s | %s | %s |\n' "$base" "$arch" "$mode" "$size"
+          done >> "$notes"
+
+          cat >> "$notes" <<'MD'
+
+          ## 说明
+
+          - **armv7 / arm32**：32 位 ARMv7 + VFPv3（`GOARM=7`），适用于 RT-AC68U、RT-AC88U 等 armv7 机型。
+          - **arm64 / aarch64**：适用于 RT-AC86U、GT-AC5300 等 armv8 机型。
+          - **低内存版**：使用上游 `with_low_memory` 构建标签，TCP/UDP 中继缓冲由 32K/16K 减半到
+            16K/8K，常驻内存更低；同样流量下 CPU 占用会略高。拿不准就先下默认版。
+          - 所有包均为静态链接（`CGO_ENABLED=0`），无 UPX 压缩；`GOGC=20` 已烘焙，仍可用
+            `GOGC` / `GOMEMLIMIT` 环境变量覆盖。
+          - 无 TUN：只保留客户端出站协议，服务端和未使用的协议已裁掉。
+
+          ## 使用
+
+          仓库里的 `deploy.sh` 支持按远端架构自动选择 `out/` 下的二进制，也可以用 `-b` 指定
+          本包解压出的 `mihomo`；下面是不用脚本时的手工流程。
+          解压后得到 `mihomo`，替换路由器插件里的内核前先备份旧文件，然后重命名为插件要求的名字
+          （MerlinClash / Magic Catling 默认是 `/koolshare/bin/clash`）：
+
+          ```bash
+          R=admin@192.168.50.1   # 换成路由器地址和管理员用户名
+
+          # 备份旧内核
+          ssh "$R" 'cat /koolshare/bin/clash' > clash-old.bak
+
+          # 路由器没有 sftp-server，用管道上传
+          ssh "$R" 'cat > /tmp/clash-new && chmod +x /tmp/clash-new' < mihomo
+          ssh "$R" '/tmp/clash-new -v'
+
+          # 自检通过后替换（先删旧文件，/jffs 空间通常很紧）
+          ssh "$R" 'rm -f /koolshare/bin/clash && cp /tmp/clash-new /koolshare/bin/clash \
+            && chmod +x /koolshare/bin/clash && rm -f /tmp/clash-new'
+          ```
+
+          之后在插件里关闭再开启。完整说明见仓库 README。
+
+          ## 校验
+
+          ```bash
+          sha256sum -c SHA256SUMS.txt
+          ```
+          MD
+
+      - name: 创建或更新 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.resolve.outputs.upstream_tag }}
+        run: |
+          set -euo pipefail
+          latest_args=(--latest)
+          case "$TAG" in
+            *-*) latest_args=(--prerelease) ;;
+          esac
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "mihomo-trim-asuswrt $TAG" \
+              --notes-file release-notes.md \
+              "${latest_args[@]}"
+          else
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
+              --title "mihomo-trim-asuswrt $TAG" \
+              --notes-file release-notes.md \
+              --target "$GITHUB_SHA" \
+              "${latest_args[@]}"
+          fi
