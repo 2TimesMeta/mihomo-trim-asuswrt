@@ -143,6 +143,11 @@ if [ "${SKIP_PATCH:-0}" != "1" ]; then
   trim_sources
   apply_patch "$PATCH_CLIENTONLY" "裁剪"
   apply_patch "$PATCH_GC" "GC 调优"
+  # go.mod / go.sum 不放进补丁：上游每次调整依赖都会让静态 hunk 冲突。
+  # 源码裁剪完后再跑 tidy，按当前真正保留的包重新生成依赖列表。
+  echo "==> 用 go mod tidy 更新 go.mod / go.sum"
+  GOPROXY="$GOPROXY_V" GOSUMDB=off "$GO_BIN" mod tidy ||
+    die "go mod tidy 失败，请检查 GOPROXY（当前 $GOPROXY_V）或网络"
 fi
 
 # ---------- 3. 用 stub 替换 sing_tun（摘掉 TUN 及其依赖） ----------
