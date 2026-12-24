@@ -5,10 +5,15 @@
 
 项目本身不单独编版本号，二进制随上游 mihomo 的 tag 发布（如 `v1.19.34`）。
 
-## [Unreleased] - 2026-12-23
+## [Unreleased] - 2026-12-25
 
 ### Changed
 
+- 适配上游 mihomo v1.19.36：刷新 `patches/clientonly.patch` 与 `patches/router-gc.patch`；
+  `patches/trim-list.txt` 补充上游新增的 naive 客户端/服务端文件与 sudoku v2 测试，
+  `no_naive` 构建标签加入构建参数，自检新增 `naiveproxy-go` 未链接检查。
+- 本地构建（未显式指定 tag）改用匹配 `v[0-9]*` 的 tag 生成版本串，避免命中上游同提交上的
+  `Prerelease-Alpha` 滚动标签。
 - `build.sh` 在裁剪源码、应用补丁后自动执行 `go mod tidy`，按实际保留的包重新生成
   `go.mod` / `go.sum`；上游调整依赖版本时不再需要手工同步依赖补丁。
 - `patches/clientonly.patch` 不再包含 `go.mod` / `go.sum` 的改动，只保留 8 个 Go 源码文件的

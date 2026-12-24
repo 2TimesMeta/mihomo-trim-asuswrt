@@ -1,5 +1,5 @@
 diff --git a/adapter/parser.go b/adapter/parser.go
-index 065bcc2..60dad56 100644
+index 406c8d8..60dad56 100644
 --- a/adapter/parser.go
 +++ b/adapter/parser.go
 @@ -34,27 +34,6 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
@@ -114,7 +114,7 @@ index 065bcc2..60dad56 100644
  	case "mieru":
  		mieruOption := &outbound.MieruOption{BasicOption: basicOption}
  		err = decoder.Decode(mapping, mieruOption)
-@@ -174,55 +104,6 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+@@ -174,62 +104,6 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
  			break
  		}
  		proxy, err = outbound.NewAnyTLS(*anytlsOption)
@@ -139,6 +139,13 @@ index 065bcc2..60dad56 100644
 -			break
 -		}
 -		proxy, err = outbound.NewTrustTunnel(*trustTunnelOption)
+-	case "naive":
+-		naiveOption := &outbound.NaiveOption{BasicOption: basicOption}
+-		err = decoder.Decode(mapping, naiveOption)
+-		if err != nil {
+-			break
+-		}
+-		proxy, err = outbound.NewNaive(*naiveOption)
 -	case "openvpn":
 -		openVPNOption := &outbound.OpenVPNOption{BasicOption: basicOption}
 -		err = decoder.Decode(mapping, openVPNOption)
@@ -171,27 +178,28 @@ index 065bcc2..60dad56 100644
  		return nil, fmt.Errorf("unsupport proxy type: %s", proxyType)
  	}
 diff --git a/component/generator/cmd.go b/component/generator/cmd.go
-index 52277ef..4cdb7ef 100644
+index 7001a01..4cdb7ef 100644
 --- a/component/generator/cmd.go
 +++ b/component/generator/cmd.go
-@@ -6,7 +6,6 @@ import (
+@@ -6,8 +6,6 @@ import (
  	"strconv"
  
  	"github.com/metacubex/mihomo/component/ech"
 -	"github.com/metacubex/mihomo/transport/sudoku"
+-	"github.com/metacubex/mihomo/transport/sudoku/tsudoku/session"
  	"github.com/metacubex/mihomo/transport/vless/encryption"
  
  	"github.com/gofrs/uuid/v5"
-@@ -14,7 +13,7 @@ import (
+@@ -15,7 +13,7 @@ import (
  
  func Main(args []string) {
  	if len(args) < 1 {
--		panic("Using: generate uuid/ss-password/reality-keypair/wg-keypair/ech-keypair/vless-mlkem768/vless-x25519/sudoku-keypair")
+-		panic("Using: generate uuid/ss-password/reality-keypair/wg-keypair/ech-keypair/vless-mlkem768/vless-x25519/sudoku-keypair/sudoku-v2-keypair/sudoku-v2-user")
 +		panic("Using: generate uuid/ss-password/reality-keypair/wg-keypair/ech-keypair/vless-mlkem768/vless-x25519")
  	}
  	switch args[0] {
  	case "uuid":
-@@ -94,13 +93,5 @@ func Main(args []string) {
+@@ -95,36 +93,5 @@ func Main(args []string) {
  		fmt.Println("-----------------------")
  		fmt.Printf("[Server] decryption: \"mlkem768x25519plus.native.600s.%s\"\n", privateKeyBase64)
  		fmt.Printf("[Client] encryption: \"mlkem768x25519plus.native.0rtt.%s\"\n", passwordBase64)
@@ -203,6 +211,29 @@ index 52277ef..4cdb7ef 100644
 -		// Output: Available Private Key for client, Master Public Key for server
 -		fmt.Println("PrivateKey: " + privateKey)
 -		fmt.Println("PublicKey: " + publicKey)
+-	case "sudoku-v2-keypair":
+-		privateKey, publicKey := session.GenerateKey()
+-		fmt.Println("PrivateKey: " + privateKey)
+-		fmt.Println("PublicKey: " + publicKey)
+-		fmt.Println("-----------------------")
+-		fmt.Println("      Lazy-Config      ")
+-		fmt.Println("-----------------------")
+-		fmt.Printf("[Server] key: \"%s\"\n", privateKey)
+-		fmt.Printf("[Client] server-key: \"%s\"\n", publicKey)
+-	case "sudoku-v2-user":
+-		// a user's private key, and its credential for the server
+-		privateKey, _ := session.GenerateKey()
+-		credential, err := session.Credential(privateKey)
+-		if err != nil {
+-			panic(err)
+-		}
+-		fmt.Println("PrivateKey: " + privateKey)
+-		fmt.Println("Credential: " + credential)
+-		fmt.Println("-----------------------")
+-		fmt.Println("      Lazy-Config      ")
+-		fmt.Println("-----------------------")
+-		fmt.Printf("[Server] users: [{key: \"%s\"}]\n", credential)
+-		fmt.Printf("[Client] key: \"%s\"\n", privateKey)
  	}
  }
 diff --git a/config/config.go b/config/config.go
@@ -702,10 +733,10 @@ index 3a0a8aa..d3c0638 100644
  }
  
 diff --git a/listener/parse.go b/listener/parse.go
-index a446c97..855ceea 100644
+index 33d31b3..855ceea 100644
 --- a/listener/parse.go
 +++ b/listener/parse.go
-@@ -72,109 +72,6 @@ func ParseListener(mapping map[string]any) (C.InboundListener, error) {
+@@ -72,116 +72,6 @@ func ParseListener(mapping map[string]any) (C.InboundListener, error) {
  			return nil, err
  		}
  		listener, err = IN.NewTun(tunOption)
@@ -812,6 +843,13 @@ index a446c97..855ceea 100644
 -			return nil, err
 -		}
 -		listener, err = IN.NewTrustTunnel(trusttunnelOption)
+-	case "naive":
+-		naiveOption := &IN.NaiveOption{}
+-		err = decoder.Decode(mapping, naiveOption)
+-		if err != nil {
+-			return nil, err
+-		}
+-		listener, err = IN.NewNaive(naiveOption)
  	default:
  		return nil, fmt.Errorf("unsupport proxy type: %s", proxyType)
  	}

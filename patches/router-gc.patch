@@ -1,5 +1,5 @@
 diff --git a/main.go b/main.go
-index 972caf8..928873b 100644
+index a6385e9..862efd6 100644
 --- a/main.go
 +++ b/main.go
 @@ -11,6 +11,7 @@ import (
@@ -10,7 +10,7 @@ index 972caf8..928873b 100644
  	"strconv"
  	"strings"
  	"syscall"
-@@ -77,6 +78,14 @@ func init() {
+@@ -78,6 +79,14 @@ func init() {
  	flag.Parse()
  }
  

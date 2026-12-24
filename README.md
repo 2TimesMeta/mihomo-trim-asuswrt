@@ -203,7 +203,7 @@ CHANGELOG.md                # 更新日志
 .github/workflows/release.yml  # 自动跟随上游，发布 4 个 tar.gz
 build.sh                    # 一键构建（aarch64 / armv7，默认 + 低内存）
 deploy.sh                   # 一键部署（ssh，自动识别 aarch64/armv7，支持密钥/密码）
-patches/trim-list.txt       # 裁剪名单：删 28 个目录 + 74 个文件（服务端和用不上的协议）
+patches/trim-list.txt       # 裁剪名单：删 29 个目录 + 80 个文件（服务端和用不上的协议）
 patches/clientonly.patch    # 裁剪：改 8 个文件（协议表、inbound 等；go.mod/go.sum 由 build.sh 自动 tidy）
 patches/router-gc.patch     # main.go：GOGC=20 烘焙
 mihomo/                     # 上游源码（构建时克隆，已 gitignore）

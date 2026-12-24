@@ -26,7 +26,7 @@ PROXY="${PROXY-}"
 GOPROXY_V="${GOPROXY_V:-https://goproxy.cn,direct}"
 GO_BIN="${GO:-go}"
 LOW_MEMORY="${LOW_MEMORY:-0}"
-TAGS="no_tailscale no_zerotier no_easytier"
+TAGS="no_naive no_tailscale no_zerotier no_easytier"
 # 可选：LOW_MEMORY=1 时追加 with_low_memory（缓冲减半，省内存但高吞吐 CPU 略增）
 if [ "$LOW_MEMORY" = "1" ]; then
   TAGS="$TAGS with_low_memory"
@@ -94,7 +94,8 @@ if [ -n "${UPSTREAM_TAG:-}" ]; then
 elif [ "${UPSTREAM_REF#v}" != "$UPSTREAM_REF" ]; then
   UPSTREAM_TAG="$UPSTREAM_REF"
 else
-  UPSTREAM_TAG="$(git describe --tags --abbrev=0 2>/dev/null || echo v0.0.0)"
+  # 只认 v* 版本 tag，避免同提交上的 Prerelease-Alpha 等滚动 tag 被误选。
+  UPSTREAM_TAG="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || echo v0.0.0)"
 fi
 echo "==> 上游 $UPSTREAM_TAG ($UPSTREAM_SHA)"
 
@@ -204,7 +205,7 @@ echo "==> 编译 $OUT_NAME（$VER）"
 
 # ---------- 5. 自检 ----------
 # 这些包一旦被链接回来，说明裁剪漏了（上游新增文件、或补丁没跟上）
-for dep in metacubex/sing-tun metacubex/gvisor metacubex/mipstack; do
+for dep in metacubex/sing-tun metacubex/gvisor metacubex/mipstack metacubex/naiveproxy-go; do
   if strings "$OUT_DIR/$OUT_NAME" | grep -q -- "$dep"; then
     die "裁剪没生效：$dep 仍被链接（往 patches/trim-list.txt 补漏删的文件）"
   fi

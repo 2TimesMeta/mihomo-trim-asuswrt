@@ -10,6 +10,8 @@ adapter/outbound/gost_relay.go
 adapter/outbound/http.go
 adapter/outbound/hysteria.go
 adapter/outbound/masque.go
+adapter/outbound/naive.go
+adapter/outbound/naive_stub.go
 adapter/outbound/openvpn.go
 adapter/outbound/rematch.go
 adapter/outbound/shadowquic.go
@@ -33,6 +35,7 @@ listener/config/jls.go
 listener/config/kcptun.go
 listener/config/mekya.go
 listener/config/mkcp.go
+listener/config/naive.go
 listener/config/restls.go
 listener/config/shadowquic.go
 listener/config/shadowsocks.go
@@ -56,6 +59,8 @@ listener/inbound/mekya.go
 listener/inbound/mieru.go
 listener/inbound/mieru_test.go
 listener/inbound/mkcp.go
+listener/inbound/naive.go
+listener/inbound/naive_test.go
 listener/inbound/restls.go
 listener/inbound/shadowquic.go
 listener/inbound/shadowquic_test.go
@@ -66,6 +71,7 @@ listener/inbound/snell.go
 listener/inbound/snell_test.go
 listener/inbound/sudoku.go
 listener/inbound/sudoku_test.go
+listener/inbound/sudoku_v2_test.go
 listener/inbound/tlsmirror.go
 listener/inbound/trojan.go
 listener/inbound/trojan_test.go
@@ -83,6 +89,7 @@ listener/inbound/vmess_test.go
 listener/inbound/vmess_tlsmirror_interop_test.go
 listener/jls/
 listener/mieru/
+listener/naive/
 listener/restls/
 listener/shadowquic/
 listener/shadowsocks/
